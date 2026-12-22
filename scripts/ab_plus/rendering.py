@@ -119,6 +119,58 @@ def _verified_page(report: CheckReport, role: str, index: int) -> tuple[int | No
     return None, ""
 
 
+NO_SUMMARY_VERDICT = "- **summary: no verdict given** — see the requested edits below."
+"""Printed since 2026-12-23. In 63 of the 113 verdict files the summary has edits and no verdict,
+and nothing in their entries showed it."""
+
+_FIELD_AT_START = re.compile(
+    r"\s*(?:FIELD:\s*)?(summary|positioning|framing[ _]hook)\b", re.IGNORECASE
+)
+
+
+def verdict_labels(per_point: list[dict[str, Any]], n_points: int) -> list[str]:
+    """Return what each per-point verdict is about, in the order of the file.
+
+    The verifier's brief asked for key points numbered from 0. Eighteen of the
+    113 files count from 1, and adding one to every number labelled those a
+    key point too high. Some of either kind go on counting for the summary,
+    positioning, and framing hook, which their notes then name.
+
+    Args:
+        per_point: The ``per_point`` list of a verdict file. An ``index`` is a
+            number, or a string that names a field or an aside.
+        n_points: How many key points the entry has.
+
+    Returns:
+        One label per verdict: ``KP3``, a field's name, or ``note``.
+    """
+    def number(pp: dict[str, Any]) -> int | None:
+        """Return a verdict's number, also from a file that writes it as text."""
+        index = pp.get("index")
+        if isinstance(index, str) and index.isdecimal():
+            return int(index)
+        return index if isinstance(index, int) else None
+
+    numbers = [n for n in map(number, per_point) if n is not None]
+    # Counting from 1 shows in two ways at once: no 0, and a number for the last point.
+    first = 1 if numbers and 0 not in numbers and n_points in numbers else 0
+    labels = []
+    for pp in per_point:
+        index = number(pp)
+        if index is None:
+            labels.append(str(pp.get("index") or "note"))
+            continue
+        point = index - first
+        named = _FIELD_AT_START.match(str(pp.get("note", "")))
+        if 0 <= point < n_points:
+            labels.append(f"KP{point + 1}")
+        elif named:
+            labels.append(named.group(1).lower().replace(" ", "_"))
+        else:
+            labels.append(f"KP{point + 1} (not in the entry)")
+    return labels
+
+
 def render_entry(
     entry: dict[str, Any],
     report: CheckReport,
@@ -295,13 +347,13 @@ def render_entry(
             # applies before render. Rendered since 2026-09-02 — the pilot's
             # first render used only the flag-list branch below, which
             # printed "none" for entries carrying OVERREACH verdicts.
-            for pp in verdict.get("per_point") or []:
-                idx = pp.get("index")
-                # An int indexes a key point; a string names a field (summary,
-                # positioning, framing_hook) or a NOT CHECKABLE aside.
-                label = f"KP{idx + 1}" if isinstance(idx, int) else str(idx or "note")
+            per_point = verdict.get("per_point") or []
+            labels = verdict_labels(per_point, len(entry.get("key_points") or []))
+            for label, pp in zip(labels, per_point):
                 note = str(pp.get("note", "")).strip()
                 lines.append(f"- **{label}: {pp.get('verdict', '?')}** — {note}")
+            if "summary" not in labels:
+                lines.append(NO_SUMMARY_VERDICT)
             edits = verdict.get("edits") or []
             if edits:
                 lines.append(
