@@ -233,3 +233,41 @@ def test_render_labels_non_integer_per_point_index() -> None:
     ]}
     md = render_entry(entry, check_entry(entry, pages), verdict)
     assert "**summary: SUPPORTED**" in md and "**not_checkable: NOT CHECKABLE**" in md
+
+
+# --- 2026-12-23: labels of per-point verdicts ----
+
+from ab_plus.rendering import NO_SUMMARY_VERDICT, verdict_labels  # noqa: E402
+
+
+def _points(*indices: object, notes: dict[int, str] | None = None) -> list[dict]:
+    return [{"index": i, "verdict": "SUPPORTED", "note": (notes or {}).get(i, "Fine.")}
+            for i in indices]
+
+
+def test_verdicts_numbered_from_0_or_1_get_the_same_labels() -> None:
+    assert verdict_labels(_points(0, 1, 2), 3) == ["KP1", "KP2", "KP3"]
+    assert verdict_labels(_points(1, 2, 3), 3) == ["KP1", "KP2", "KP3"]
+    assert verdict_labels(_points("1", "2", "3"), 3) == ["KP1", "KP2", "KP3"]
+
+
+def test_a_missing_first_verdict_is_not_counting_from_1() -> None:
+    assert verdict_labels(_points(1, 2), 3) == ["KP2", "KP3"]
+
+
+def test_numbers_past_the_key_points_take_the_fields_name() -> None:
+    from_0 = {2: "POSITIONING. Fine.", 3: "FRAMING HOOK. Fine."}
+    assert verdict_labels(_points(0, 1, 2, 3, notes=from_0), 2)[2:] == [
+        "positioning", "framing_hook"]
+    from_1 = {3: "FIELD: summary. Two corrections.", 4: "The quote is verbatim."}
+    assert verdict_labels(_points(1, 2, 3, 4, notes=from_1), 2) == [
+        "KP1", "KP2", "summary", "KP4 (not in the entry)"]
+
+
+def test_an_entry_says_when_its_summary_had_no_verdict() -> None:
+    entry, pages = _entry_and_pages()
+    report = check_entry(entry, pages)
+    md = render_entry(entry, report, {"overall": "PASS", "per_point": _points(0)})
+    assert NO_SUMMARY_VERDICT in md
+    md = render_entry(entry, report, {"overall": "PASS", "per_point": _points(0, "summary")})
+    assert NO_SUMMARY_VERDICT not in md
